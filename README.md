@@ -4,13 +4,28 @@
 
 ## 安装
 
-把 `YOUR_NAME/YOUR_REPO` 换成你自己的仓库路径，用 root 执行：
+仓库: https://github.com/dayuvslly/sb
+
+用 root 执行（一键复制）：
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/YOUR_NAME/YOUR_REPO/main/sb.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/dayuvslly/sb/main/sb.sh)
 ```
 
 安装完成后，输入 `sb` 打开菜单。
+
+没有 `curl` 或网络访问 GitHub 较慢时，可以先下载再运行：
+
+```bash
+wget -O sb.sh https://raw.githubusercontent.com/dayuvslly/sb/main/sb.sh && bash sb.sh
+```
+
+## 更新
+
+```bash
+sb self-update    # 更新脚本
+sb update         # 更新 sing-box 内核（自动备份、校验、失败回滚）
+```
 
 ## 功能
 

@@ -13,8 +13,8 @@ CERT="$CERT_DIR/hy2.crt"      # 自签证书，Hy2 / TUIC / AnyTLS 共用
 KEY="$CERT_DIR/hy2.key"
 SVC="sing-box"
 SELF="${SB_SELF:-/usr/local/bin/sb}"
-# 上传 GitHub 后，把下面的 YOUR_NAME/YOUR_REPO 改成你自己的
-SCRIPT_URL="${SB_SCRIPT_URL:-https://raw.githubusercontent.com/YOUR_NAME/YOUR_REPO/main/sb.sh}"
+# 脚本仓库: https://github.com/dayuvslly/sb  (fork 后改成自己的，或用环境变量 SB_SCRIPT_URL 覆盖)
+SCRIPT_URL="${SB_SCRIPT_URL:-https://raw.githubusercontent.com/dayuvslly/sb/main/sb.sh}"
 BACKUP_ROOT="${SB_BACKUP:-/var/backups/sb}"
 CACHE_DIR="${SB_CACHE:-/run}"
 VER="1.2"

@@ -7,7 +7,10 @@
 把 `YOUR_NAME/YOUR_REPO` 换成你自己的仓库路径，用 root 执行：
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/YOUR_NAME/YOUR_REPO/main/sb.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/YOUR_NAME/YOUR_REPO/main/sb.sh)   
+
+bash <(curl -fsSL https://raw.githubusercontent.com/dayuvslly/sb/main/sb.sh)
+
 ```
 
 安装完成后，输入 `sb` 打开菜单。

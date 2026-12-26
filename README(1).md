@@ -1,0 +1,51 @@
+# sb — sing-box 一键管理脚本
+
+在 VPS 上一键部署 **VLESS + Reality** 和 **Hysteria2**，并导出给 Android 官方客户端 SFA 或第三方客户端使用。
+
+## 安装
+
+把 `YOUR_NAME/YOUR_REPO` 换成你自己的仓库路径，用 root 执行：
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/YOUR_NAME/YOUR_REPO/main/sb.sh)
+```
+
+安装完成后，输入 `sb` 打开菜单。
+
+## 功能
+
+- 添加 / 更改 / 删除 Reality、Hysteria2，端口默认随机高位端口
+- 自动开启 BBR + FQ
+- 支持 IPv4 / IPv6 / 域名作为连接地址
+- 导出方式：
+  - `sb file`：生成 `sfa.json`，并显示 SSH 下载到桌面的命令
+  - `sb sz`：通过 Xshell / MobaXterm / SecureCRT 直接发到桌面
+  - `sb print`：在终端打印 JSON
+  - `sb qr`：SFA 扫码导入（一次性 URL 二维码）
+  - `sb info`：`vless://`、`hy2://` 分享链接和二维码（第三方客户端）
+- `sb doctor` 自检，`sb update` 更新内核，`sb self-update` 更新脚本
+
+## 常用命令
+
+```
+sb                 打开菜单
+sb add reality     添加 Reality
+sb add hy2         添加 Hysteria2
+sb info            查看配置 / 链接 / 二维码
+sb file            导出 sfa.json
+sb host            设置连接地址
+sb doctor          自检
+sb uninstall       卸载
+```
+
+## 说明
+
+- 需要 root、systemd，支持 Debian / Ubuntu / CentOS / RHEL 系。
+- sing-box 内核通过官方安装脚本 `https://sing-box.app/install.sh` 安装。
+- Hysteria2 默认使用自签证书，客户端需开启 `insecure`；也可以在添加时填写自己的证书路径。
+- 客户端模板面向 sing-box 1.14 及以上版本。
+- 云厂商的安全组需要手动放行脚本提示的端口。
+
+## 许可
+
+MIT

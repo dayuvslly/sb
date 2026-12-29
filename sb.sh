@@ -17,7 +17,7 @@ SELF="${SB_SELF:-/usr/local/bin/sb}"
 SCRIPT_URL="${SB_SCRIPT_URL:-https://raw.githubusercontent.com/dayuvslly/sb/main/sb.sh}"
 BACKUP_ROOT="${SB_BACKUP:-/var/backups/sb}"
 CACHE_DIR="${SB_CACHE:-/run}"
-VER="1.2"
+VER="1.5"
 SCHEMA_VER=1                  # state.json 结构版本，与脚本版本分开记录
 
 R='\033[31m'; G='\033[32m'; Y='\033[33m'; C='\033[36m'; N='\033[0m'
@@ -435,7 +435,11 @@ tls_setup() { # 设置 T_CERT T_KEY T_SNI T_INS (Hy2 / TUIC / AnyTLS 共用)
     [[ -f $cert && -f $key ]] || { err "证书或私钥文件不存在"; return 1; }
     T_SNI=$(ask "证书对应域名" "example.com"); T_CERT=$cert; T_KEY=$key; T_INS=false
   else
-    T_SNI=$(ask "自签证书 CN / 客户端 SNI" "bing.com")
+    local def="bing.com" cn
+    if [[ -f $CERT ]]; then
+      cn=$(openssl x509 -in "$CERT" -noout -subject 2>/dev/null | sed -n 's/.*CN *= *//p'); [[ -n $cn ]] && def=$cn
+    fi
+    T_SNI=$(ask "自签证书 CN / 客户端 SNI (Hy2/TUIC/AnyTLS 共用同一张自签证书)" "$def")
     if [[ ! -f $CERT || ! -f $KEY ]]; then gen_cert "$T_SNI"; fi
     T_CERT=$CERT; T_KEY=$KEY; T_INS=true
   fi
@@ -590,6 +594,7 @@ base_client() {
     ],
     "rules": [
       { "rule_set": ["geosite-category-ads-all"], "action": "reject" },
+      { "domain_suffix": ["youtube.com", "youtu.be", "youtube-nocookie.com", "withyoutube.com", "ytimg.com", "googlevideo.com", "ggpht.com", "youtubei.googleapis.com", "imasdk.googleapis.com"], "server": "dns_proxy" },
       { "rule_set": ["geosite-cn"], "server": "dns_direct" }
     ],
     "final": "dns_proxy",
@@ -600,7 +605,8 @@ base_client() {
       "type": "tun",
       "tag": "tun-in",
       "address": ["172.19.0.1/30", "fdfe:dcba:9876::1/126"],
-      "auto_route": true
+      "auto_route": true,
+      "mtu": 1400
     }
   ],
   "outbounds": [
@@ -616,8 +622,10 @@ base_client() {
     "rules": [
       { "action": "sniff" },
       { "protocol": "dns", "action": "hijack-dns" },
+      { "protocol": "quic", "action": "reject" },
       { "rule_set": ["geosite-category-ads-all"], "action": "reject" },
       { "ip_is_private": true, "outbound": "direct" },
+      { "domain_suffix": ["youtube.com", "youtu.be", "youtube-nocookie.com", "withyoutube.com", "ytimg.com", "googlevideo.com", "ggpht.com", "youtubei.googleapis.com", "imasdk.googleapis.com"], "outbound": "proxy" },
       { "rule_set": ["geosite-cn"], "outbound": "direct" },
       { "action": "resolve", "strategy": "prefer_ipv4" },
       { "rule_set": ["geoip-cn"], "outbound": "direct" }
@@ -695,6 +703,11 @@ client_config() { # client_config [输出文件]
     | .dns.strategy = $st
     | (.route.rules[] | select(.action == "resolve")).strategy = $st
   ' > "$out.tmp" || { err "生成失败"; rm -f "$out.tmp"; return 1; }
+  if [[ ${SB_PROFILE:-} == simple ]]; then # 诊断模板: 全局代理，去掉所有分流/广告/QUIC 规则
+    jq '.dns.rules = [] | .route.rule_set = []
+        | .route.rules = [ { action: "sniff" }, { protocol: "dns", action: "hijack-dns" }, { ip_is_private: true, outbound: "direct" } ]' \
+      "$out.tmp" > "$out.tmp2" && mv "$out.tmp2" "$out.tmp"
+  fi
   if legacy_on; then # 兼容 sing-box < 1.14 的客户端: 去掉 http_clients，改用 download_detour
     jq 'del(.http_clients) | del(.route.default_http_client)
         | .route.rule_set |= map(. + { download_detour: "proxy" })' "$out.tmp" > "$out" && rm -f "$out.tmp"
@@ -794,6 +807,11 @@ export_file() { # 生成 sfa.json 并打印桌面端下载命令
   [[ $a == [nN] ]] || { rm -f "$out"; ok "已删除 $out"; }
 }
 
+export_simple() { # 诊断用: 简化配置(全局代理)，用来判断问题是否出在分流规则
+  warn "这是排查用的简化配置: 所有流量(除局域网)都走代理，不做国内外分流，不拦截广告和 QUIC。"
+  SB_PROFILE=simple export_file "${1:-/root/sfa-simple.json}"
+}
+
 export_sz() { # 通过 SSH 终端 ZMODEM 直接发送到桌面 (Xshell / SecureCRT / MobaXterm)
   if ! command -v sz >/dev/null; then
     msg "安装 lrzsz ..."
@@ -841,20 +859,25 @@ doctor() {
 }
 
 # ================================================================ 服务管理
-update_sb() {
-  local old snap
-  old=$(sing-box version 2>/dev/null | head -1)
+update_sb() { # update_sb [版本号|beta]   默认装官方最新稳定版
+  local want="${1:-}" old oldv snap args=()
+  old=$(sing-box version 2>/dev/null | head -1); oldv=$(awk '{print $3}' <<<"$old")
+  case $want in "") ;; beta) args=(--beta) ;; *) args=(--version "${want#v}") ;; esac
   snap=$(backup_snapshot); msg "升级前已备份到: $snap"
-  curl -fsSL https://sing-box.app/install.sh | sh || { err "更新失败，配置未改动"; return 1; }
-  msg "内核: ${old:-?}  ->  $(sing-box version | head -1)"
+  curl -fsSL https://sing-box.app/install.sh | sh -s -- "${args[@]}" || { err "更新失败，配置未改动"; return 1; }
+  msg "内核: ${oldv:-?}  ->  $(sing-box version | head -1 | awk '{print $3}')"
   if apply; then
     ok "更新完成，配置已按新内核重新生成并校验通过"
     local dep; sleep 1; dep=$(journalctl -u "$SVC" --since "-2min" --no-pager 2>/dev/null | grep -i deprecat | tail -5)
     [[ -n $dep ]] && { warn "新内核运行日志提示以下写法已弃用(当前仍可用，后续大版本会移除)，请留意 sb self-update:"; echo "$dep"; }
   else
-    err "新内核无法加载当前配置，正在恢复升级前的配置 ..."
+    err "新内核无法加载当前配置，正在回退 ..."
+    if [[ -n $oldv ]]; then
+      warn "尝试把内核回退到 $oldv ..."
+      curl -fsSL https://sing-box.app/install.sh | sh -s -- --version "$oldv" \
+        || warn "自动回退内核失败(rpm 系统可能需要: dnf downgrade sing-box-$oldv)，请手动处理"
+    fi
     restore_snapshot "$snap"
-    warn "如需回退内核，请安装旧版本(升级前: ${old:-未知})，例如 apt install sing-box=<版本号>"
   fi
 }
 
@@ -936,6 +959,7 @@ export_menu() {
  3) 在终端打印 JSON，复制粘贴
  4) SFA 扫码导入 (一次性 URL 二维码)
  5) 分享链接 + 二维码 (vless:// hy2:// tuic:// anytls://，给第三方客户端)
+ 6) 导出「诊断用简化配置」(全局代理，排查官方客户端卡顿)
  0) 返回
 EOF
   local c; read -rp "选择: " c
@@ -945,6 +969,7 @@ EOF
     3) export_print ;;
     4) sfa_qr ;;
     5) show_info ;;
+    6) export_simple ;;
   esac
 }
 
@@ -991,6 +1016,7 @@ usage() {
   del                          删除配置
   export                       导出菜单
   file [路径]                  导出 sfa.json 并显示 SSH 下载命令
+  simple [路径]                导出诊断用简化配置(全局代理)
   sz                           通过 SSH 终端(ZMODEM)直接发到桌面
   print                        在终端打印 sfa.json
   qr                           SFA 扫码导入二维码
@@ -999,7 +1025,7 @@ usage() {
   bbr | doctor                 开启 BBR+FQ / 自检诊断
   backup | restore             备份 / 恢复配置
   start|stop|restart|status|log
-  update                       更新 sing-box 内核(自动备份+校验+回滚)
+  update [版本号|beta]         更新 sing-box 内核(默认稳定版；自动备份+校验+回退)
   self-update                  更新本脚本
   uninstall                    卸载
 EOF
@@ -1024,6 +1050,7 @@ main() {
     del)       del_proto ;;
     export)    export_menu ;;
     file|client) export_file "${2:-}" ;;
+    simple)    export_simple "${2:-}" ;;
     sz)        export_sz ;;
     print)     export_print ;;
     qr)        sfa_qr ;;
@@ -1036,7 +1063,7 @@ main() {
     start|stop|restart) systemctl "$1" "$SVC" ;;
     status)    systemctl status "$SVC" --no-pager ;;
     log)       journalctl -u "$SVC" -f ;;
-    update)    update_sb ;;
+    update)    update_sb "${2:-}" ;;
     self-update) update_script ;;
     uninstall) uninstall_all ;;
     *)         usage ;;

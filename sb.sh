@@ -17,7 +17,7 @@ SELF="${SB_SELF:-/usr/local/bin/sb}"
 SCRIPT_URL="${SB_SCRIPT_URL:-https://raw.githubusercontent.com/dayuvslly/sb/main/sb.sh}"
 BACKUP_ROOT="${SB_BACKUP:-/var/backups/sb}"
 CACHE_DIR="${SB_CACHE:-/run}"
-VER="1.5"
+VER="1.6"
 SCHEMA_VER=1                  # state.json 结构版本，与脚本版本分开记录
 
 R='\033[31m'; G='\033[32m'; Y='\033[33m'; C='\033[36m'; N='\033[0m'
@@ -708,6 +708,20 @@ client_config() { # client_config [输出文件]
         | .route.rules = [ { action: "sniff" }, { protocol: "dns", action: "hijack-dns" }, { ip_is_private: true, outbound: "direct" } ]' \
       "$out.tmp" > "$out.tmp2" && mv "$out.tmp2" "$out.tmp"
   fi
+  if [[ ${SB_PROFILE:-} == fakeip ]]; then # 实验: FakeIP，海外域名交给服务器解析，客户端不再逐个查 DNS
+    jq '(.dns.rules[] | select(.domain_suffix != null) | .domain_suffix) as $yt
+        | .dns.servers += [ { type: "fakeip", tag: "dns_fakeip", inet4_range: "198.18.0.0/15", inet6_range: "fc00::/18" } ]
+        | .dns.rules = [
+            { rule_set: ["geosite-category-ads-all"], action: "reject" },
+            { domain_suffix: $yt, server: "dns_fakeip" },
+            { rule_set: ["geosite-cn"], server: "dns_direct" },
+            { query_type: ["A", "AAAA"], server: "dns_fakeip" }
+          ]
+        | .route.rules |= map(select(.action != "resolve" and .rule_set != ["geoip-cn"]))
+        | .route.rule_set |= map(select(.tag != "geoip-cn"))
+        | .experimental.cache_file.store_fakeip = true' \
+      "$out.tmp" > "$out.tmp2" && mv "$out.tmp2" "$out.tmp"
+  fi
   if legacy_on; then # 兼容 sing-box < 1.14 的客户端: 去掉 http_clients，改用 download_detour
     jq 'del(.http_clients) | del(.route.default_http_client)
         | .route.rule_set |= map(. + { download_detour: "proxy" })' "$out.tmp" > "$out" && rm -f "$out.tmp"
@@ -810,6 +824,11 @@ export_file() { # 生成 sfa.json 并打印桌面端下载命令
 export_simple() { # 诊断用: 简化配置(全局代理)，用来判断问题是否出在分流规则
   warn "这是排查用的简化配置: 所有流量(除局域网)都走代理，不做国内外分流，不拦截广告和 QUIC。"
   SB_PROFILE=simple export_file "${1:-/root/sfa-simple.json}"
+}
+
+export_fakeip() { # 实验: FakeIP 配置
+  warn "实验配置: 海外域名使用 FakeIP，由服务器解析；国内域名仍直连。如有 App 异常，换回 sb file 的普通配置。"
+  SB_PROFILE=fakeip export_file "${1:-/root/sfa-fakeip.json}"
 }
 
 export_sz() { # 通过 SSH 终端 ZMODEM 直接发送到桌面 (Xshell / SecureCRT / MobaXterm)
@@ -960,6 +979,7 @@ export_menu() {
  4) SFA 扫码导入 (一次性 URL 二维码)
  5) 分享链接 + 二维码 (vless:// hy2:// tuic:// anytls://，给第三方客户端)
  6) 导出「诊断用简化配置」(全局代理，排查官方客户端卡顿)
+ 7) 导出「实验: FakeIP 配置」(解决冷启动 DNS 等待)
  0) 返回
 EOF
   local c; read -rp "选择: " c
@@ -970,6 +990,7 @@ EOF
     4) sfa_qr ;;
     5) show_info ;;
     6) export_simple ;;
+    7) export_fakeip ;;
   esac
 }
 
@@ -1017,6 +1038,7 @@ usage() {
   export                       导出菜单
   file [路径]                  导出 sfa.json 并显示 SSH 下载命令
   simple [路径]                导出诊断用简化配置(全局代理)
+  fakeip [路径]                导出实验用 FakeIP 配置
   sz                           通过 SSH 终端(ZMODEM)直接发到桌面
   print                        在终端打印 sfa.json
   qr                           SFA 扫码导入二维码
@@ -1051,6 +1073,7 @@ main() {
     export)    export_menu ;;
     file|client) export_file "${2:-}" ;;
     simple)    export_simple "${2:-}" ;;
+    fakeip)    export_fakeip "${2:-}" ;;
     sz)        export_sz ;;
     print)     export_print ;;
     qr)        sfa_qr ;;
